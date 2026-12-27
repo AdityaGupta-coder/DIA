@@ -58,7 +58,7 @@ defmodule Dia.MixProject do
        app: false,
        compile: false,
        depth: 1},
-      {:dicom, "~> 0.9.2"},
+      {:dicom, "~> 0.9.3"},
       {:dimse, "~> 0.8"},
       {:req, "~> 0.5"},
       {:telemetry_metrics, "~> 1.0"},
