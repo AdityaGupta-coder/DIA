@@ -447,27 +447,37 @@ defmodule Dia.Catalog do
     where(query, [_s, st], st.study_date <= ^normalized)
   end
 
+  defmacrop like_escaped(field, pattern) do
+    quote do
+      fragment("? LIKE ? ESCAPE '\\'", unquote(field), unquote(pattern))
+    end
+  end
+
   defp maybe_filter_query(query, nil), do: query
   defp maybe_filter_query(query, ""), do: query
 
   defp maybe_filter_query(query, term) do
-    pattern = "%#{term}%"
+    pattern = "%" <> escape_like(term) <> "%"
 
     where(
       query,
       [s, st],
-      like(st.patient_id, ^pattern) or
-        like(st.patient_name, ^pattern) or
-        like(st.study_description, ^pattern) or
-        like(st.study_instance_uid, ^pattern) or
-        like(st.accession_number, ^pattern) or
-        like(st.institution_name, ^pattern) or
-        like(s.series_description, ^pattern) or
-        like(s.series_instance_uid, ^pattern) or
-        like(s.protocol_name, ^pattern) or
-        like(s.body_part_examined, ^pattern) or
-        like(s.modality, ^pattern)
+      like_escaped(st.patient_id, ^pattern) or
+        like_escaped(st.patient_name, ^pattern) or
+        like_escaped(st.study_description, ^pattern) or
+        like_escaped(st.study_instance_uid, ^pattern) or
+        like_escaped(st.accession_number, ^pattern) or
+        like_escaped(st.institution_name, ^pattern) or
+        like_escaped(s.series_description, ^pattern) or
+        like_escaped(s.series_instance_uid, ^pattern) or
+        like_escaped(s.protocol_name, ^pattern) or
+        like_escaped(s.body_part_examined, ^pattern) or
+        like_escaped(s.modality, ^pattern)
     )
+  end
+
+  defp escape_like(term) do
+    String.replace(term, ["%", "_", "\\"], fn char -> "\\" <> char end)
   end
 
   defp maybe_filter_source(query, nil), do: query

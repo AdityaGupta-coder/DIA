@@ -152,4 +152,10 @@ defmodule Dia.AlbumsTest do
       assert Enum.map(instances, & &1.instance_number) == expected
     end
   end
+
+  test "text search treats % and _ literally, not as wildcards" do
+    assert Catalog.search_series(%{"q" => "%"}) == []
+    assert Catalog.search_series(%{"q" => "Gli_ma"}) == []
+    assert length(Catalog.search_series(%{"q" => "RESEARCH_T1"})) == 2
+  end
 end
