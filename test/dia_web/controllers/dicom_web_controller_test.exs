@@ -212,6 +212,41 @@ defmodule DiaWeb.DicomWebControllerTest do
     assert meta["0020000D"]["Value"] == [inc.study_uid]
   end
 
+  test "deidentified QIDO ignores raw PatientName and PatientID filters", %{
+    conn: conn,
+    link: link,
+    deid_link: deid_link
+  } do
+    # Correct and wrong raw values return the same masked study, so the
+    # response cannot confirm a guessed identity.
+    for query <- [
+          "PatientID=PAT-4001",
+          "PatientID=WRONG",
+          "PatientName=DOE",
+          "PatientName=NOPE",
+          "00100020=WRONG",
+          "00100010=NOPE"
+        ] do
+      studies =
+        get(conn, "/dicomweb/albums/#{deid_link.token}/studies?#{query}")
+        |> response(200)
+        |> Jason.decode!()
+
+      assert length(studies) == 1, "expected 1 study for deidentified ?#{query}"
+      assert hd(studies)["00100010"]["Value"] == [%{"Alphabetic" => "ANONYMOUS"}]
+    end
+
+    # Filtering still works when deidentify is off.
+    assert get(conn, "/dicomweb/albums/#{link.token}/studies?PatientID=PAT-4001")
+           |> response(200)
+           |> Jason.decode!()
+           |> length() == 1
+
+    assert get(conn, "/dicomweb/albums/#{link.token}/studies?PatientID=WRONG")
+           |> response(200)
+           |> Jason.decode!() == []
+  end
+
   test "rejects revoked, expired, and unknown share tokens", %{
     conn: conn,
     album: album,

@@ -15,6 +15,15 @@ defmodule DiaWeb.DicomWebController do
 
   def qido_studies(conn, %{"token" => token} = params) do
     with_active_link(conn, token, fn %ShareLink{album_id: album_id, deidentify: deidentify?} ->
+      # A deidentified link must not filter on raw identity: correct vs wrong
+      # PatientName/PatientID would otherwise act as an identity oracle.
+      params =
+        if deidentify? do
+          Map.drop(params, ["PatientID", "00100020", "PatientName", "00100010"])
+        else
+          params
+        end
+
       studies = Albums.qido_studies(album_id, params)
 
       payload =
