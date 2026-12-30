@@ -105,7 +105,10 @@ defmodule Dia.Albums do
   # Cohort Manifest Export
 
   def export_manifest_map(%Album{} = album) do
-    instances = list_album_instances(album)
+    instances =
+      album
+      |> list_album_instances()
+      |> Enum.filter(&is_nil(&1.missing_at))
 
     query_filter =
       case album.query_filter_json do
