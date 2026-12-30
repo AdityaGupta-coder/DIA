@@ -236,4 +236,61 @@ defmodule Dia.Ingest.DicomReaderTest do
       assert {:error, :enoent} = DicomReader.extract_frames(Path.join(root, "nope.dcm"), [1])
     end
   end
+
+  describe "safe_path?/2 archive boundary enforcement" do
+    test "rejects paths that traverse a directory junction or symlink", %{root: root} do
+      outside =
+        Path.join(System.tmp_dir!(), "dia_issue9_outside_#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(outside)
+      link_path = Path.join(root, "linked")
+
+      try do
+        create_archive_link!(link_path, outside)
+
+        # The path stays under the archive textually, but resolves outside.
+        refute DicomReader.safe_path?(Path.join(link_path, "proof.txt"), root)
+        refute DicomReader.safe_path?(Path.join(link_path, "nested/proof.txt"), root)
+
+        assert DicomReader.safe_path?(Path.join(root, "real/file.dcm"), root)
+      after
+        remove_archive_link!(link_path)
+        File.rm_rf(outside)
+      end
+    end
+
+    test "rejects links even when the target stays inside the archive root", %{root: root} do
+      target = Path.join(root, "realdir")
+      File.mkdir!(target)
+      link_path = Path.join(root, "linked")
+
+      try do
+        create_archive_link!(link_path, target)
+
+        refute DicomReader.safe_path?(Path.join(link_path, "file.dcm"), root)
+      after
+        remove_archive_link!(link_path)
+      end
+    end
+  end
+
+  # Creates a directory junction on Windows (no admin rights needed) or a
+  # symbolic link on Unix.
+  defp create_archive_link!(link_path, target) do
+    case :os.type() do
+      {:win32, _} ->
+        :os.cmd(String.to_charlist("cmd /c mklink /J \"#{link_path}\" \"#{target}\""))
+
+      _ ->
+        File.ln_s!(target, link_path)
+    end
+  end
+
+  # Removes the link itself; `rmdir` deletes a junction without touching its target.
+  defp remove_archive_link!(link_path) do
+    case :os.type() do
+      {:win32, _} -> :os.cmd(String.to_charlist("cmd /c rmdir \"#{link_path}\""))
+      _ -> File.rm(link_path)
+    end
+  end
 end

@@ -8,18 +8,32 @@ defmodule Dia.Ingest.DicomReader do
   @pixel_data_tag {0x7FE0, 0x0010}
 
   @doc """
-  Checks that `file_path` resolves strictly within `root_path` after canonical expansion.
+  Checks that `file_path` resolves strictly within `root_path` after canonical
+  expansion, and that no component below the root is a symlink or junction.
   """
   @spec safe_path?(Path.t(), Path.t()) :: boolean()
   def safe_path?(file_path, root_path) when is_binary(file_path) and is_binary(root_path) do
     expanded_file = Path.expand(file_path)
-    expanded_root = Path.expand(root_path)
+    expanded_root = String.trim_trailing(Path.expand(root_path), "/")
 
     expanded_file == expanded_root or
-      String.starts_with?(expanded_file, String.trim_trailing(expanded_root, "/") <> "/")
+      (String.starts_with?(expanded_file, expanded_root <> "/") and
+         not traverses_link?(expanded_file, expanded_root))
   end
 
   def safe_path?(_, _), do: false
+
+  # File.lstat/1 reports both symbolic links and Windows directory junctions
+  # as :symlink. Components that do not exist yet are not links.
+  defp traverses_link?(path, root) do
+    path
+    |> String.replace_prefix(root <> "/", "")
+    |> Path.split()
+    |> Enum.scan(root, fn segment, dir -> Path.join(dir, segment) end)
+    |> Enum.any?(fn candidate ->
+      match?({:ok, %File.Stat{type: :symlink}}, File.lstat(candidate))
+    end)
+  end
 
   @doc """
   Streams a DICOM Part 10 file and extracts header metadata without storing pixel payloads.
