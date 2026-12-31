@@ -16,7 +16,8 @@ defmodule DiaWeb.DicomWebControllerTest do
         modality: "MR",
         patient_name: "DOE^JANE",
         patient_id: "PAT-4001",
-        study_description: "Included Study"
+        study_description: "Included Study - DOE JANE",
+        series_description: "T1 Series - DOE JANE"
       })
 
     f2 =
@@ -243,6 +244,132 @@ defmodule DiaWeb.DicomWebControllerTest do
            |> length() == 1
 
     assert get(conn, "/dicomweb/albums/#{link.token}/studies?PatientID=WRONG")
+           |> response(200)
+           |> Jason.decode!() == []
+  end
+
+  test "scrubs descriptions on deidentified QIDO, WADO, and instance responses", %{
+    conn: conn,
+    link: link,
+    deid_link: deid_link,
+    included: inc
+  } do
+    # The non-deidentified link keeps descriptions so OHIF can label studies and series.
+    [raw_study] =
+      get(conn, "/dicomweb/albums/#{link.token}/studies")
+      |> response(200)
+      |> Jason.decode!()
+
+    assert raw_study["00081030"]["Value"] == ["Included Study - DOE JANE"]
+
+    [raw_series] =
+      get(conn, "/dicomweb/albums/#{link.token}/studies/#{inc.study_uid}/series")
+      |> response(200)
+      |> Jason.decode!()
+
+    assert raw_series["0008103E"]["Value"] == ["T1 Series - DOE JANE"]
+
+    # Deidentified QIDO study payload omits StudyDescription.
+    [study] =
+      get(conn, "/dicomweb/albums/#{deid_link.token}/studies")
+      |> response(200)
+      |> Jason.decode!()
+
+    refute Map.has_key?(study, "00081030")
+
+    # Deidentified QIDO series payload omits SeriesDescription but keeps non-PHI fields.
+    [series] =
+      get(conn, "/dicomweb/albums/#{deid_link.token}/studies/#{inc.study_uid}/series")
+      |> response(200)
+      |> Jason.decode!()
+
+    refute Map.has_key?(series, "0008103E")
+    assert series["00080060"]["Value"] == ["MR"]
+    assert series["0020000E"]["Value"] == [inc.series_uid]
+
+    # Deidentified WADO-RS metadata omits the same free-text tags.
+    [meta] =
+      get(
+        conn,
+        "/dicomweb/albums/#{deid_link.token}/studies/#{inc.study_uid}/series/#{inc.series_uid}/metadata"
+      )
+      |> response(200)
+      |> Jason.decode!()
+
+    refute Map.has_key?(meta, "00081030")
+    refute Map.has_key?(meta, "0008103E")
+    assert meta["00100010"]["Value"] == [%{"Alphabetic" => "ANONYMOUS"}]
+
+    # Deidentified WADO-RS instance binary does not carry the raw descriptions either.
+    wado_conn =
+      get(
+        conn,
+        "/dicomweb/albums/#{deid_link.token}/studies/#{inc.study_uid}/series/#{inc.series_uid}/instances/#{inc.sop_uid}"
+      )
+
+    assert wado_conn.status == 200
+    refute wado_conn.resp_body =~ "DOE JANE"
+    refute wado_conn.resp_body =~ "T1 Series"
+  end
+
+  test "deidentified QIDO ignores raw description filters", %{
+    conn: conn,
+    link: link,
+    deid_link: deid_link,
+    included: inc
+  } do
+    for query <- [
+          "StudyDescription=Included",
+          "StudyDescription=*DOE*",
+          "StudyDescription=WRONG",
+          "00081030=WRONG"
+        ] do
+      studies =
+        get(conn, "/dicomweb/albums/#{deid_link.token}/studies?#{query}")
+        |> response(200)
+        |> Jason.decode!()
+
+      assert length(studies) == 1, "expected 1 study for deidentified ?#{query}"
+      refute Map.has_key?(hd(studies), "00081030")
+    end
+
+    for query <- [
+          "SeriesDescription=T1%20Series",
+          "SeriesDescription=*DOE*",
+          "SeriesDescription=WRONG",
+          "0008103E=WRONG"
+        ] do
+      series =
+        get(conn, "/dicomweb/albums/#{deid_link.token}/studies/#{inc.study_uid}/series?#{query}")
+        |> response(200)
+        |> Jason.decode!()
+
+      assert length(series) == 1, "expected 1 series for deidentified ?#{query}"
+      refute Map.has_key?(hd(series), "0008103E")
+    end
+
+    # Filtering still works when deidentify is off.
+    assert get(conn, "/dicomweb/albums/#{link.token}/studies?StudyDescription=Included")
+           |> response(200)
+           |> Jason.decode!()
+           |> length() == 1
+
+    assert get(conn, "/dicomweb/albums/#{link.token}/studies?StudyDescription=WRONG")
+           |> response(200)
+           |> Jason.decode!() == []
+
+    assert get(
+             conn,
+             "/dicomweb/albums/#{link.token}/studies/#{inc.study_uid}/series?SeriesDescription=T1%20Series"
+           )
+           |> response(200)
+           |> Jason.decode!()
+           |> length() == 1
+
+    assert get(
+             conn,
+             "/dicomweb/albums/#{link.token}/studies/#{inc.study_uid}/series?SeriesDescription=WRONG"
+           )
            |> response(200)
            |> Jason.decode!() == []
   end

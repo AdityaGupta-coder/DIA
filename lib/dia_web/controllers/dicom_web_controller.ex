@@ -9,17 +9,20 @@ defmodule DiaWeb.DicomWebController do
   alias Dia.Albums.ShareLink
   alias Dia.Ingest.DicomReader
 
+  @deid_study_filter_keys ["PatientID", "00100020", "PatientName", "00100010"]
+  @deid_description_filter_keys ["StudyDescription", "00081030", "SeriesDescription", "0008103E"]
+
   def options(conn, _params) do
     send_resp(conn, :no_content, "")
   end
 
   def qido_studies(conn, %{"token" => token} = params) do
     with_active_link(conn, token, fn %ShareLink{album_id: album_id, deidentify: deidentify?} ->
-      # A deidentified link must not filter on raw identity: correct vs wrong
-      # PatientName/PatientID would otherwise act as an identity oracle.
+      # A deidentified link must not filter on raw identity or free-text descriptions:
+      # correct vs wrong guesses would otherwise act as an identity oracle.
       params =
         if deidentify? do
-          Map.drop(params, ["PatientID", "00100020", "PatientName", "00100010"])
+          Map.drop(params, @deid_study_filter_keys ++ @deid_description_filter_keys)
         else
           params
         end
@@ -37,9 +40,16 @@ defmodule DiaWeb.DicomWebController do
   end
 
   def qido_series(conn, %{"token" => token, "study_uid" => study_uid} = params) do
-    with_active_link(conn, token, fn %ShareLink{album_id: album_id} ->
+    with_active_link(conn, token, fn %ShareLink{album_id: album_id, deidentify: deidentify?} ->
+      params =
+        if deidentify? do
+          Map.drop(params, @deid_description_filter_keys)
+        else
+          params
+        end
+
       series_list = Albums.qido_series(album_id, study_uid, params)
-      payload = Enum.map(series_list, &encode_qido_series(&1, study_uid))
+      payload = Enum.map(series_list, &encode_qido_series(&1, study_uid, deidentify?))
       send_dicom_json(conn, payload)
     end)
   end
@@ -306,6 +316,9 @@ defmodule DiaWeb.DicomWebController do
     birth_date = if deidentify?, do: nil, else: study.patient_birth_date
     institution = if deidentify?, do: nil, else: study.institution_name
     accession = if deidentify?, do: nil, else: study.accession_number
+    # Free-text description is removed by PS3.15 de-identification (X_or_C),
+    # matching the deidentified WADO-RS metadata.
+    description = if deidentify?, do: nil, else: study.study_description
 
     %{}
     |> put_tag("0020000D", "UI", study.study_instance_uid)
@@ -314,7 +327,7 @@ defmodule DiaWeb.DicomWebController do
     |> put_tag("00080050", "SH", accession)
     |> put_tag("00080061", "CS", counts.modalities)
     |> put_tag("00080080", "LO", institution)
-    |> put_tag("00081030", "LO", study.study_description)
+    |> put_tag("00081030", "LO", description)
     |> put_pn_tag("00100010", patient_name)
     |> put_tag("00100020", "LO", patient_id)
     |> put_tag("00100030", "DA", birth_date)
@@ -323,13 +336,15 @@ defmodule DiaWeb.DicomWebController do
     |> put_tag("00201208", "IS", Integer.to_string(counts.instance_count))
   end
 
-  defp encode_qido_series(series, study_uid) do
+  defp encode_qido_series(series, study_uid, deidentify?) do
+    description = if deidentify?, do: nil, else: series.series_description
+
     %{}
     |> put_tag("0020000D", "UI", study_uid)
     |> put_tag("0020000E", "UI", series.series_instance_uid)
     |> put_tag("00080060", "CS", series.modality)
     |> put_tag("00180015", "CS", series.body_part_examined)
-    |> put_tag("0008103E", "LO", series.series_description)
+    |> put_tag("0008103E", "LO", description)
     |> put_tag("00200011", "IS", series.series_number)
     |> put_tag("00201209", "IS", Integer.to_string(series.instance_count || 0))
   end
