@@ -115,6 +115,23 @@ defmodule Dia.AlbumsTest do
     assert Albums.album_summary(updated).series_count == 0
   end
 
+  test "JSON manifest excludes missing instances after a rescan", %{root: root, source: source} do
+    [mr] = Catalog.search_series(%{"modality" => "MR"})
+    {:ok, album} = Albums.create_album(%{name: "Missing instance"}, [mr.id])
+
+    assert length(Albums.export_manifest_map(album).instances) == 1
+
+    File.rm!(Path.join(root, "brain_mr.dcm"))
+    {:ok, _} = Scanner.scan_sync(source.id)
+
+    manifest = Albums.export_manifest_map(album)
+    assert manifest.instances == []
+    assert manifest.summary.instances == 0
+    assert manifest.summary.total_bytes == 0
+    assert manifest.summary.studies == 0
+    assert manifest.summary.series == 0
+  end
+
   test "catalog and album queries sort series and instance numbers numerically", %{
     root: root,
     source: source
