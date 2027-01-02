@@ -99,6 +99,8 @@ defmodule Dia.Ingest.DicomReader do
 
     with {:ok, ds} <- Dicom.parse_file(file_path) do
       if deidentify? do
+        # clean_descriptions: false removes PS3.15 X_or_C free-text descriptions
+        # (StudyDescription, SeriesDescription, ...) entirely instead of replacing them.
         {:ok, cleaned, _local_map} =
           DeIdentification.apply(ds,
             retain_uids: true,
